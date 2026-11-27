@@ -12,7 +12,7 @@ export function WebReleaseSettings({busy,run:perform}:{busy:boolean;run:(work:()
  const load=useCallback(async()=>{const result=await json<{user:CloudAccount|null}>('/session');setUser(result.user);},[json]);
  useEffect(()=>{let alive=true;void json<{user:CloudAccount|null}>('/session').then(value=>{if(alive)setUser(value.user);}).catch(e=>{if(alive)setError(e instanceof Error?e.message:'读取管理员权限失败');});return()=>{alive=false;};},[json]);
  const run=(work:()=>Promise<void>)=>perform(async()=>{setError('');try{await work();}catch(e){setError(e instanceof Error?e.message:'操作失败');}});
- return <section>{error?<p role="alert" className="form-error">{error}<button disabled={busy} onClick={()=>run(load)}>重试</button></p>:user===undefined?<p role="status">正在读取本服务器管理权限…</p>:!user?<><h2>版本维护</h2><p>请登录当前 Web 服务器的管理员账号。</p><CloudLogin requestJson={json} onLogin={()=>run(load)}/></>:!user.serverAdmin?<><h2>版本维护</h2><p role="status">已登录 {user.email}，当前账号没有本服务器的版本维护权限。</p></>:<ReleaseManagement server="" accountId={user.id} busy={busy} run={run}/>}</section>;
+ return <section>{error?<p role="alert" className="form-error">{error}<button disabled={busy} onClick={()=>run(load)}>重试</button></p>:user===undefined?<p role="status">正在读取本服务器管理权限…</p>:!user?<><h2>版本维护</h2><p>请登录当前 Web 服务器的管理员账号。</p><CloudLogin server="" requestJson={json} onLogin={()=>run(load)}/></>:!user.serverAdmin?<><h2>版本维护</h2><p role="status">已登录 {user.email}，当前账号没有本服务器的版本维护权限。</p></>:<ReleaseManagement server="" accountId={user.id} busy={busy} run={run}/>}</section>;
 }
 
 export function DesktopVersionSettings({busy}:{busy:boolean}){

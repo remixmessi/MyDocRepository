@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
+import {readCloudLoginPreference,saveCloudLoginPreference} from './cloud-login-preferences';
 import {Modal} from './dialogs';
 import {ServerConnections} from './server-connections';
 import {localAccount,registerLocalOnServer,restoreLocalAccount} from './local-account-ui';
@@ -9,7 +10,10 @@ import {ArrowUpRight,Building2,Plus,Settings2,Users} from 'lucide-react';
  * 登录／注册与找回密码。
  * 找回密码不显示邮箱是否存在；未配置邮件服务时明确说明口令只写入服务端日志。
  */
-export function CloudLogin({onLogin,beforeSession,requestJson=cloudJson}:{onLogin:()=>void|Promise<void>;beforeSession?:()=>Promise<void>;requestJson?:typeof cloudJson}){
+export function CloudLogin({onLogin,beforeSession,requestJson:send=cloudJson,server=cloudServerUrl()}:{onLogin:()=>void|Promise<void>;beforeSession?:()=>Promise<void>;requestJson?:typeof cloudJson;server?:string}){
+ const [preference,setPreference]=useState(()=>readCloudLoginPreference(server));
+ useEffect(()=>{setPreference(readCloudLoginPreference(server));},[server]);
+ function requestJson<T>(path:string,method='GET',value?:unknown){return send<T>(path,method,value,server);}
  const [mode,setMode]=useState<'login'|'register'|'forgot'|'reset'>('login'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const register=mode==='register';
  const run=(work:()=>Promise<void>)=>{setBusy(true);setError('');void (async()=>{try{await work();}catch(error){setError(error instanceof Error?error.message:'操作失败，请重试');}finally{setBusy(false);}})();};
@@ -31,12 +35,14 @@ export function CloudLogin({onLogin,beforeSession,requestJson=cloudJson}:{onLogi
   </form>}
  </div>;
  return <form onSubmit={event=>{event.preventDefault();const data=new FormData(event.currentTarget);
-  run(async()=>{await (beforeSession?.()??Promise.resolve());await requestJson(register?'/register':'/login','POST',{email:data.get('email'),password:data.get('password'),name:data.get('name')});await onLogin();});}}>
+  run(async()=>{await (beforeSession?.()??Promise.resolve());await requestJson(register?'/register':'/login','POST',{email:data.get('email'),password:data.get('password'),name:data.get('name'),remember:preference.remember});try{await saveCloudLoginPreference(server,{email:String(data.get('email')),remember:preference.remember});}catch{setNotice('已登录，但上次登录账号未能保存。');}await onLogin();});}}>
   <p className="organization-help">登录后可创建或加入团队工作空间，与成员共同编辑文档。个人工作区仍保存在本机，不会上传。</p>
   {notice&&<p role="status" className="form-notice">{notice}</p>}
   {register&&<label className="form-field">显示名称<input name="name" required maxLength={160} disabled={busy}/></label>}
-  <label className="form-field">邮箱<input type="email" name="email" autoComplete="email" required disabled={busy}/></label>
+  <label className="form-field">邮箱<input type="email" name="email" autoComplete="username" required maxLength={254} value={preference.email} onChange={event=>setPreference(current=>({...current,email:event.target.value}))} disabled={busy}/></label>
   <label className="form-field">密码<input type="password" name="password" minLength={10} maxLength={256} autoComplete={register?'new-password':'current-password'} required disabled={busy}/></label>
+  <label className="settings-checkbox"><input type="checkbox" checked={preference.remember} onChange={event=>setPreference(current=>({...current,remember:event.target.checked}))} disabled={busy}/>保持登录（30 天，使用时自动续期）</label>
+  <p className="organization-help">取消保持登录后，登录状态固定保留 7 天。此设备只记住账号，不保存密码。</p>
   {error&&<p role="alert" className="form-error">{error}</p>}
   <div className="dialog-actions">
    <button type="button" disabled={busy} onClick={()=>{setMode(register?'login':'register');setError('');setNotice('');}}>{register?'已有账户，去登录':'创建账户'}</button>

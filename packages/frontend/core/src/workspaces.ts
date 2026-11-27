@@ -55,15 +55,19 @@ export class WorkspaceRegistry {
     },LOCAL_ORIGIN);
     await this.persistence.flush();
   }
-  async refreshCloud(){
+  async refreshCloud({signedOut=false}:{signedOut?:boolean}={}){
+    const resumeKey='cloud-resume:'+this.server;
     const {user}=await cloudJson<{user:CloudAccount|null}>('/session');
     if(!user){
       const active=this.preferences.get('active');
       const clouds=this.list().filter(entry=>entry.cloud);
+      const previous=clouds.find(entry=>entry.id===active);
       for(const [id,promise] of this.opened){
         if(this.entries.get(id)?.cloud){await (await promise).destroy();this.opened.delete(id);}
       }
       this.doc.transact(()=>{
+        if(signedOut)this.preferences.delete(resumeKey);
+        else if(previous?.userId)this.preferences.set(resumeKey,JSON.stringify({id:previous.id,userId:previous.userId}));
         for(const entry of clouds)this.entries.delete(entry.id);
         if(active&&clouds.some(entry=>entry.id===active))this.preferences.set('active',this.list().find(entry=>!entry.cloud)?.id??'local');
         this.preferences.set('cloud-spaces:'+this.server,'[]');
@@ -74,10 +78,13 @@ export class WorkspaceRegistry {
     const spaces=await cloudJson<CloudWorkspace[]>('/workspaces');
     for(const [id,promise]of this.opened)if(this.entries.get(id)?.cloud&&!spaces.some(space=>space.id===id)){const ws=await promise;if(ws.sync?.status==='blocked'||ws.persistence.state==='error')throw new Error('工作空间权限已失效，请先在当前页面导出草稿。');}
     const active=this.preferences.get('active');
+    let resume:{id?:string;userId?:string}|undefined;try{resume=JSON.parse(this.preferences.get(resumeKey)??'null');}catch{}
     this.doc.transact(()=>{
       for(const entry of this.list())if(entry.cloud&&!spaces.some(s=>s.id===entry.id))this.entries.delete(entry.id);
       for(const space of spaces)this.entries.set(space.id,{id:space.id,name:space.name,createdAt:space.createdAt,cloud:true,userId:user.id,role:space.role});
       if(active&&this.entries.get(active)===undefined)this.preferences.set('active',this.list().find(entry=>!entry.cloud)?.id??'local');
+      if(resume?.userId===user.id&&spaces.some(space=>space.id===resume.id))this.preferences.set('active',resume.id!);
+      this.preferences.delete(resumeKey);
       this.preferences.set('cloud-spaces:'+this.server,JSON.stringify(this.list().filter(entry=>entry.cloud)));
     },LOCAL_ORIGIN);
     await this.persistence.flush();

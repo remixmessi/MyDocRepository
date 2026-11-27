@@ -96,14 +96,27 @@ it('导出任务表从协作版本 11 原子升级：保留既有版本与资源
 it('协作通知与编辑记录表从协作版本 12 原子升级：保留既有数据、重复启动幂等、失败回滚、拒绝更高版本',()=>{
  const f=fixture();try{
   let db=open(f.path,true);db.db.prepare("INSERT INTO cloud_office_exports(workspace,resource,id,user,operation,format,scope,status,created,snapshot,filename,mime) VALUES ('s','r','e','u','o','docx','paragraphs','done',1,'h','a.docx','m')").run();db.db.prepare("INSERT INTO cloud_workspace_audit(id,workspace,actor,actor_name,action,details,created) VALUES ('a','s','u','用户','rename','保留',1)").run();
-  db.db.exec('DROP TABLE cloud_notifications;DROP TABLE cloud_office_activity;DELETE FROM cloud_migrations WHERE version=13');db.close();
+  db.db.exec('DROP TABLE cloud_notifications;DROP TABLE cloud_office_activity;DELETE FROM cloud_migrations WHERE version>=13');db.close();
   expect(()=>new SQLiteProjectDatabase(f.path,path=>new Database(path),connection=>{upgradeCloudDatabase(connection);throw new Error('collaboration migration failure');})).toThrow('collaboration migration failure');
   const raw=new Database(f.path);expect(raw.prepare('SELECT max(version) v FROM cloud_migrations').get()).toEqual({v:12});expect(raw.prepare("SELECT name FROM sqlite_master WHERE name IN ('cloud_notifications','cloud_office_activity')").all()).toEqual([]);raw.close();
-  db=open(f.path,true);expect(db.db.prepare('SELECT max(version) v FROM cloud_migrations').get()).toEqual({v:13});expect(db.db.prepare('SELECT status FROM cloud_office_exports').get()).toEqual({status:'done'});expect(db.db.prepare('SELECT details FROM cloud_workspace_audit').get()).toEqual({details:'保留'});
+  db=open(f.path,true);expect(db.db.prepare('SELECT max(version) v FROM cloud_migrations').get()).toEqual({v:CLOUD_SCHEMA_VERSION});expect(db.db.prepare('SELECT status FROM cloud_office_exports').get()).toEqual({status:'done'});expect(db.db.prepare('SELECT details FROM cloud_workspace_audit').get()).toEqual({details:'保留'});
   db.db.prepare("INSERT INTO cloud_notifications(id,user,workspace,resource,kind,actor,actor_name,thread,excerpt,created) VALUES ('n','u','s','r','mention','a','甲','t','摘要',1)").run();db.db.prepare("INSERT INTO cloud_office_activity(workspace,resource,user,user_name,started,last) VALUES ('s','r','u','甲',1,2)").run();
   expect(()=>db.db.prepare("INSERT INTO cloud_notifications(id,user,workspace,resource,kind,actor,actor_name,thread,excerpt,created) VALUES ('x','u','s','r','other','a','甲','t','',1)").run()).toThrow();db.close();
   db=open(f.path,true);expect(db.db.prepare('SELECT count(*) n FROM cloud_migrations WHERE version=13').get()).toEqual({n:1});expect(db.db.prepare('SELECT excerpt,read FROM cloud_notifications').get()).toEqual({excerpt:'摘要',read:0});expect(db.db.prepare('SELECT edits FROM cloud_office_activity').get()).toEqual({edits:1});
   db.db.exec('DROP TABLE cloud_office_activity');db.close();db=open(f.path,true);expect(db.db.prepare('SELECT count(*) n FROM cloud_office_activity').get()).toEqual({n:0});expect(db.db.prepare('SELECT count(*) n FROM cloud_notifications').get()).toEqual({n:1});
   db.db.prepare('INSERT INTO cloud_migrations VALUES (?)').run(CLOUD_SCHEMA_VERSION+1);db.close();expect(()=>open(f.path,true)).toThrow('高于当前程序');
+ }finally{f.close();}
+});
+
+it('会话策略从版本 13 原子升级，保留旧会话，兼容部分升级，重启和快照保留策略',()=>{
+ const f=fixture();try{
+  let db=open(f.path,true);db.db.prepare("INSERT INTO cloud_sessions(token,user,expires,id,created,seen) VALUES ('hash','user',123456,'session',10,20)").run();db.db.prepare("INSERT INTO preferences VALUES ('main','kept','yes')").run();
+  db.db.exec('DROP TABLE cloud_session_options;DELETE FROM cloud_migrations WHERE version>=14');db.close();
+  expect(()=>new SQLiteProjectDatabase(f.path,path=>new Database(path),connection=>{upgradeCloudDatabase(connection);throw new Error('session migration failure');})).toThrow('session migration failure');
+  const raw=new Database(f.path);expect(raw.prepare('SELECT max(version) v FROM cloud_migrations').get()).toEqual({v:13});expect(raw.prepare("SELECT name FROM sqlite_master WHERE name='cloud_session_options'").get()).toBeUndefined();raw.close();
+  db=open(f.path,true);expect(db.db.prepare('SELECT token,user,expires,id,created,seen FROM cloud_sessions').get()).toEqual({token:'hash',user:'user',expires:123456,id:'session',created:10,seen:20});expect(db.db.prepare('SELECT value FROM preferences').get()).toEqual({value:'yes'});
+  db.db.prepare("INSERT INTO cloud_session_options VALUES ('session',0)").run();db.db.exec('DELETE FROM cloud_migrations WHERE version=14');db.close();
+  db=open(f.path,true);expect(db.db.prepare('SELECT * FROM cloud_session_options').get()).toEqual({session:'session',remember:0});expect(db.db.prepare('SELECT count(*) n FROM cloud_migrations WHERE version=14').get()).toEqual({n:1});db.close();
+  db=open(f.path,true);const snapshot=f.path+'.sessions';db.db.prepare('VACUUM INTO ?').run(snapshot);db.close();const restored=open(snapshot,true);expect(restored.db.prepare('SELECT * FROM cloud_session_options').get()).toEqual({session:'session',remember:0});restored.db.prepare('INSERT INTO cloud_migrations VALUES (?)').run(CLOUD_SCHEMA_VERSION+1);restored.close();expect(()=>open(snapshot,true)).toThrow('高于当前程序');
  }finally{f.close();}
 });

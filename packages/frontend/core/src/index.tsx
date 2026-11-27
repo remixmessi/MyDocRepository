@@ -183,13 +183,13 @@ export function App() {
   const create = (folderId?: string) => {if(workspace&&!workspace.readOnly)setNewFile({folderId});};
   const toggleFavorite = (id: string) => void run(async () => { if (!workspace) return; if (workspace.persistence.state === 'error') await workspace.persistence.retry(); const before = !!workspace.fileMeta(id)?.favorite; workspace.setFileFavorite(id, !before); try { await workspace.persistence.flush(); } catch (error) { workspace.setFileFavorite(id, before); throw error; } });
   const selectWorkspace = (id: string) => run(async () => { if (!registry) return; await workspace?.flush(); activate(await registry.select(id)); });
-  const refreshCloudWorkspace = async () => {
+  const refreshCloudWorkspace = async (signedOut=false) => {
     if (!registry) return;
     await registry.flush();
     await registry.switchServer();
-    if (!window.mydocDesktop || cloudServerUrl()) await registry.refreshCloud();
+    if (!window.mydocDesktop || cloudServerUrl()) await registry.refreshCloud({signedOut});
     await registry.flush();
-    if (workspace && !registry.entries.has(workspace.id)) activate(await registry.select(registry.activeId));
+    if (!workspace || !registry.entries.has(workspace.id) || workspace.id!==registry.activeId) activate(await registry.select(registry.activeId));
   };
   const remove = () => run(async () => { if (!workspace || !selected) return; setConfirmDelete(false); await workspace.delete(selected); setBench(state=>reconcileWorkbench(state,workspace.resourceIds())); });
   const documentRequired=selected&&workspace?.documents.has(selected)?undefined:'请先打开一篇笔记文档';const pageRequired=documentRequired||(currentTab?.mode==='board'?'请先切换到页面模式':undefined);

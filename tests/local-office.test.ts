@@ -124,3 +124,17 @@ it('个人物理备份不携带通知与编辑记录；协作版本 12 的旧个
   await f.close();f=await start(path);expect(f.db.db.prepare('SELECT max(version) v FROM cloud_migrations').get()).toEqual({v:CLOUD_SCHEMA_VERSION});expect(f.db.db.prepare('SELECT count(*) n FROM cloud_office_activity').get()).toEqual({n:0});
  }finally{await f.close();rmSync(dir,{recursive:true,force:true});}
 },30000);
+
+it('版本 13 的个人备份缺少会话策略表仍可恢复，当前备份清空策略并在启动时补齐迁移',async()=>{
+ const {readFileSync,writeFileSync}=await import('node:fs');const {createHash}=await import('node:crypto');
+ const dir=mkdtempSync(join(tmpdir(),'mydoc-local-session-')),path=join(dir,'db.sqlite');let f=await start(path);let manager:DatabaseBackups|undefined;
+ try{
+  f.db.preference('main','session-test','original');f.db.db.prepare("INSERT INTO cloud_session_options VALUES ('unused',0)").run();
+  manager=new DatabaseBackups(f.db,p=>new Database(p));const saved=await manager.create(),file=join(manager.status().settings.directory,saved.id+'.sqlite');
+  const legacy=new Database(file);expect(legacy.prepare('SELECT count(*) n FROM cloud_session_options').get()).toEqual({n:0});legacy.exec('DROP TABLE cloud_session_options;DELETE FROM cloud_migrations WHERE version>=14');legacy.close();
+  const bytes=readFileSync(file),manifest=join(manager.status().settings.directory,saved.id+'.json');writeFileSync(manifest,JSON.stringify({...JSON.parse(readFileSync(manifest,'utf8')),bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}));
+  f.db.preference('main','session-test','changed');await manager.restore(saved.id);manager.stop();
+  expect(f.db.db.prepare("SELECT value FROM preferences WHERE key='session-test'").get()).toEqual({value:'original'});expect(f.db.db.prepare('SELECT count(*) n FROM cloud_session_options').get()).toEqual({n:0});
+  await f.close();f=await start(path);expect(f.db.db.prepare('SELECT max(version) v FROM cloud_migrations').get()).toEqual({v:CLOUD_SCHEMA_VERSION});
+ }finally{manager?.stop();await f.close();rmSync(dir,{recursive:true,force:true});}
+});

@@ -12,7 +12,7 @@ async function openCloud(page:Page){
   return page.getByRole('dialog',{name:'团队工作空间',exact:true});
 }
 
-test('桌面端通过 HTTP IP 登录，重新载入与进程重启保持会话，退出后恢复登录入口',async()=>{
+test('桌面端保持登录跨重启，过期后回填账号并恢复原团队空间，主动退出不自动恢复',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'mydoc-desktop-cloud-'));
   const cloud=new CloudServer(join(directory,'cloud.sqlite'));
   const server=createServer((req,res)=>{req.url=req.url?.replace(/^\/api\/cloud/,'');void cloud.handler(req,res);});
@@ -38,6 +38,7 @@ test('桌面端通过 HTTP IP 登录，重新载入与进程重启保持会话�
     await expect(dialog.getByRole('button',{name:'登录',exact:true})).toBeEnabled();
     await dialog.getByLabel('邮箱',{exact:true}).fill('desktop-ip@example.com');
     await dialog.getByLabel('密码',{exact:true}).fill('desktop-password-1');
+    await expect(dialog.getByRole('checkbox',{name:/保持登录/})).toBeChecked();
     await dialog.getByRole('button',{name:'登录',exact:true}).click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('IP 团队空间',{exact:true})).toBeVisible();
@@ -54,6 +55,7 @@ test('桌面端通过 HTTP IP 登录，重新载入与进程重启保持会话�
     const sessionCookies=await app.context().cookies();
     const session=sessionCookies.find(value=>value.name.startsWith('mydoc-cloud-'))!;
     expect(session.httpOnly).toBe(true);expect(session.secure).toBe(false);expect(session.sameSite).toBe('Strict');
+    expect(session.expires-Date.now()/1000).toBeGreaterThan(29*86400);
     await dialog.getByRole('button',{name:'打开',exact:true}).click();
     await expect(dialog).toHaveCount(0);
     await createNote(page);
@@ -67,6 +69,21 @@ test('桌面端通过 HTTP IP 登录，重新载入与进程重启保持会话�
     await expect(page.getByLabel('文档标题',{exact:true})).toHaveValue('IP 同步文档');
     await expect(page.getByRole('textbox',{name:'文档正文'})).toContainText('桌面 IP 连接后的同步正文');
     await expect(page.getByRole('button',{name:'下载 IP附件.txt'})).toBeVisible();
+    // Simulate expiry while the application is closed, then authenticate again in the UI.
+    await app.close();app=undefined;
+    cloud.database.db.prepare('UPDATE cloud_sessions SET expires=?').run(Date.now()-1000);
+    app=await launch();page=await app.firstWindow();
+    await expect(page.getByLabel('当前工作区',{exact:true})).toHaveValue('local');
+    dialog=await openCloud(page);
+    await expect(dialog.getByLabel('邮箱',{exact:true})).toHaveValue('desktop-ip@example.com');
+    await expect(dialog.getByLabel('密码',{exact:true})).toHaveValue('');
+    await expect(dialog.getByRole('checkbox',{name:/保持登录/})).toBeChecked();
+    await dialog.getByLabel('密码',{exact:true}).fill('desktop-password-1');
+    await dialog.getByRole('button',{name:'登录',exact:true}).click();
+    await expect(dialog.getByText('IP 团队空间',{exact:true})).toBeVisible();
+    await dialog.getByRole('button',{name:'关闭弹窗',exact:true}).click();
+    await expect(page.getByLabel('当前工作区',{exact:true})).not.toHaveValue('local');
+    await expect(page.getByLabel('文档标题',{exact:true})).toHaveValue('IP 同步文档');
     await page.getByLabel('当前工作区',{exact:true}).selectOption('local');
     dialog=await openCloud(page);
     await expect(dialog.getByText('IP 团队空间',{exact:true})).toBeVisible();
@@ -79,6 +96,8 @@ test('桌面端通过 HTTP IP 登录，重新载入与进程重启保持会话�
     dialog=await openCloud(page);
     await expect(dialog.getByRole('button',{name:'登录',exact:true})).toBeVisible();
     await expect(page.getByLabel('当前工作区',{exact:true}).locator('option').filter({hasText:'IP 团队空间'})).toHaveCount(0);
+    await expect(dialog.getByLabel('邮箱',{exact:true})).toHaveValue('desktop-ip@example.com');
+    await expect(dialog.getByLabel('密码',{exact:true})).toHaveValue('');
   }finally{
     await app?.close();server.closeAllConnections();await new Promise<void>(done=>server.close(()=>done()));cloud.close();await rm(directory,{recursive:true,force:true});
   }

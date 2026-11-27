@@ -73,6 +73,9 @@ data/server-config.json
 !/tests/e2e/sync-queue.spec.ts
 !/tests/cloud-settings.test.ts
 !/tests/cloud-account.test.ts
+!/tests/cloud-session.test.ts
+!/tests/cloud-login-preferences.test.ts
+!/tests/cloud-session-restore.test.ts
 !/tests/e2e/account.spec.ts
 !/tests/import-crypto.test.ts
 !/tests/releases.test.ts
