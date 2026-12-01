@@ -86,7 +86,7 @@ function DocumentEditor({ item, meta, workspace, onDelete, busy, name, onMove, o
     </article><DocumentOutlineRail entries={outline} onJump={position => setHeadingRequest({ position, tick: Date.now() })} />{outlineOpen && <DocumentOutline entries={outline} onJump={position => setHeadingRequest({ position, tick: Date.now() })} onClose={() => setOutlineOpen(false)} />}</div>}
   </DocumentPeekScope>;
 }
-export function App() {
+export function App({hosted=false}:{hosted?:boolean}) {
   const desktopUpdate=useDesktopUpdates();
   const appearance=useAppearance(),[themeOpen,setThemeOpen]=useState(false);
   const [agentOpen,setAgentOpen]=useState(false);
@@ -184,6 +184,11 @@ export function App() {
   const toggleFavorite = (id: string) => void run(async () => { if (!workspace) return; if (workspace.persistence.state === 'error') await workspace.persistence.retry(); const before = !!workspace.fileMeta(id)?.favorite; workspace.setFileFavorite(id, !before); try { await workspace.persistence.flush(); } catch (error) { workspace.setFileFavorite(id, before); throw error; } });
   const selectWorkspace = (id: string) => run(async () => { if (!registry) return; await workspace?.flush(); activate(await registry.select(id)); });
   const refreshCloudWorkspace = async (signedOut=false) => {
+    // Hosted storage uses the same session: once logged out, re-enter via the login page.
+    if (signedOut && hosted && new URL(cloudServerUrl() || location.origin).origin === location.origin) {
+      location.reload();
+      return;
+    }
     if (!registry) return;
     await registry.flush();
     await registry.switchServer();

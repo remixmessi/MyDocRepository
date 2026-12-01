@@ -1,6 +1,7 @@
 import {AgentSettings} from './agent/settings';
 import {useCallback,useEffect,useState} from 'react';
 import {MessageSquare,ChevronDown,Palette,UserRound,Users,Package,Tags} from 'lucide-react';
+import {projectPreferences} from '@mydoc/nbstore';
 import {cloudJson,cloudServerUrl,type CloudAccount,type CloudMailStatus,type CloudWorkspace} from '../../../common/nbstore/src/cloud';
 import {Modal} from './dialogs';
 import {ServerConnections} from './server-connections';
@@ -21,6 +22,7 @@ export function SettingsDialog({onClose,onRefresh,onCloudSessionChanged,theme,on
  const load=useCallback(async()=>{if(window.mydocDesktop&&!cloudServerUrl()){setSessionError('');setUser(null);setMail({configured:false});return;}setSessionError('');try{const result=await cloudJson<{user:CloudAccount|null;mail:CloudMailStatus}>('/session');setUser(result.user);setMail(result.mail??{configured:false});}catch(e){setSessionError(e instanceof Error?e.message:'服务器会话读取失败');}},[]);
  useEffect(()=>{if(window.mydocDesktop&&!cloudServerUrl()){setUser(null);setMail({configured:false});return;}let alive=true;void cloudJson<{user:CloudAccount|null;mail:CloudMailStatus}>('/session').then(result=>{if(alive){setUser(result.user);setMail(result.mail??{configured:false});}}).catch(e=>{if(alive)setSessionError(e instanceof Error?e.message:'服务器会话读取失败');});return()=>{alive=false;};},[]);
  const run=(work:()=>Promise<void>)=>{setBusy(true);setError('');void work().catch(e=>setError(e instanceof Error?e.message:'操作失败，请重试')).finally(()=>setBusy(false));};
+ const signOut=async()=>{await onRefresh();await projectPreferences.flush();await cloudJson('/logout','POST');await onCloudSessionChanged?.(true);onClose();};
  const select=(value:SettingsTab)=>{if(!busy){setTab(value);setError('');}};
  return <Modal title="设置" className="workspace-settings-dialog unified-settings" onClose={()=>{if(!busy)onClose();}}><div className="settings-layout">
   <nav className="settings-navigation" aria-label="设置导航">
@@ -45,7 +47,7 @@ export function SettingsDialog({onClose,onRefresh,onCloudSessionChanged,theme,on
    {tab==='server'&&<>
     <h2>服务器账号</h2><p className="organization-help">连接服务器，登录并管理账号资料。</p>
     <ServerConnections busy={busy} prepare={onRefresh} onServerChange={load}/>
-    {window.mydocDesktop&&!cloudServerUrl()?<p role="status">请先添加远程服务器，再登录服务器账号。</p>:sessionError?<p role="alert">{sessionError}<button disabled={busy} onClick={()=>run(load)}>重试读取账号</button></p>:user===undefined?<p role="status">正在读取服务器账号…</p>:user?<><AccountSettings key={user.id} account={user} mail={mail} busy={busy} run={run} onBack={()=>select('local')} onChanged={load} onSignedOut={async()=>{await onCloudSessionChanged?.(true);await load();onClose();}}/><button disabled={busy} onClick={()=>run(async()=>{await onRefresh();await cloudJson('/logout','POST');await onCloudSessionChanged?.(true);await load();onClose();})}>退出服务器账号</button></>:<CloudLogin beforeSession={onRefresh} onLogin={async()=>{await load();await onCloudSessionChanged?.();}}/>}
+    {window.mydocDesktop&&!cloudServerUrl()?<p role="status">请先添加远程服务器，再登录服务器账号。</p>:sessionError?<p role="alert">{sessionError}<button disabled={busy} onClick={()=>run(load)}>重试读取账号</button></p>:user===undefined?<p role="status">正在读取服务器账号…</p>:user?<><AccountSettings key={user.id} account={user} mail={mail} busy={busy} run={run} onBack={()=>select('local')} onChanged={load} onSignOut={signOut}/><button disabled={busy} onClick={()=>run(signOut)}>退出服务器账号</button></>:<CloudLogin beforeSession={onRefresh} onLogin={async()=>{await load();await onCloudSessionChanged?.();}}/>}
    </>}
    {tab==='users'&&<><p className="organization-help">当前团队服务器：{cloudServerUrl()||(window.mydocDesktop?'未连接远程服务器':location.origin)}</p>{sessionError?<p role="alert">账号读取失败：{sessionError}<button disabled={busy} onClick={()=>run(load)}>重试读取账号</button></p>:user===undefined?<p role="status">正在读取管理权限…</p>:!user?<section><h2>用户管理</h2><p className="organization-help">服务器地址已选定，请登录该服务器账号。</p><button onClick={()=>{setExpanded(true);select('server');}}>登录服务器账号</button></section>:!user.serverAdmin?<section><h2>用户管理</h2><p role="status">已登录 {user.email}，当前账号没有服务器用户管理权限。请联系该服务器管理员授权。</p></section>:<ServerAdminSettings accountId={user.id} busy={busy} run={run} workspaces={workspaces} activeWorkspaceId={activeWorkspaceId} onBack={()=>select('server')}/>}</>}
    {tab==='spaces'&&(sessionError?<p role="alert">{sessionError}<button disabled={busy} onClick={()=>run(load)}>重试</button></p>:user===undefined?<p role="status">正在读取管理权限…</p>:user?.serverAdmin?<ServerWorkspaceSettings key={user.id} busy={busy} run={run} onChanged={onCloudSessionChanged??onRefresh}/>:<p role="status">需要当前服务器的管理员权限。</p>)}

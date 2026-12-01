@@ -73,24 +73,22 @@ test('账户设置：改名、头像、邮箱验证、改密与登录设备注�
   expect((await page.request.post(root+'/api/cloud/login',{data:{email,password:'account-password-1'}})).status()).toBe(401);
   expect((await page.request.post(root+'/api/cloud/login',{data:{email,password:'rotated-password-1'}})).ok()).toBe(true);
 
-  // 退出服务器账号后，从团队工作空间登录表单进入找回密码流程。
+  // 托管服务注销后不再能访问工作区，必须返回独立登录页。
   await dialog.getByRole('button',{name:'退出服务器账号'}).click();
   await expect.poll(async()=>(await (await page.request.get(root+'/api/cloud/session')).json()).user,{timeout:15000}).toBe(null);
-  await expect(dialog).toBeHidden();
-  await page.getByLabel('工作区选项',{exact:true}).click();
-  await page.getByRole('button',{name:'团队工作空间',exact:true}).click();
-  const workspaceDialog=page.getByRole('dialog',{name:'团队工作空间'});
-  await workspaceDialog.getByRole('button',{name:'忘记密码'}).click();
+  const login=page.getByRole('main');
+  await expect(login.getByRole('heading',{name:'MyDoc 工作空间'})).toBeVisible();
+  await login.getByRole('button',{name:'忘记密码'}).click();
   // 不存在的邮箱也返回相同提示，不暴露账户是否存在。
-  await workspaceDialog.getByLabel('账户邮箱').fill('definitely-missing-'+suffix+'@example.com');
-  await workspaceDialog.getByRole('button',{name:'获取重置口令'}).click();
-  await expect(workspaceDialog.getByText(/邮件服务未配置|重置口令已发送/)).toBeVisible();
-  await expect(workspaceDialog.getByLabel('重置口令')).toBeVisible();
+  await login.getByLabel('账户邮箱').fill('definitely-missing-'+suffix+'@example.com');
+  await login.getByRole('button',{name:'获取重置口令'}).click();
+  await expect(login.getByText(/邮件服务未配置|重置口令已发送/)).toBeVisible();
+  await expect(login.getByLabel('重置口令')).toBeVisible();
   // 无效口令被拒绝，不会放行。
-  await workspaceDialog.getByLabel('重置口令').fill('0'.repeat(48));
-  await workspaceDialog.getByLabel('新密码（至少 10 位）').fill('should-not-apply-1');
-  await workspaceDialog.getByRole('button',{name:'重置密码'}).click();
-  await expect(workspaceDialog.getByRole('alert')).toContainText('口令无效或已被使用');
+  await login.getByLabel('重置口令').fill('0'.repeat(48));
+  await login.getByLabel('新密码（至少 10 位）').fill('should-not-apply-1');
+  await login.getByRole('button',{name:'重置密码'}).click();
+  await expect(login.getByRole('alert')).toContainText('口令无效或已被使用');
   await page.screenshot({path:'artifacts/account-password-reset.png'});
  }finally{await first.close();await second.close();}
 });

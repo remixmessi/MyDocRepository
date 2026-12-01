@@ -11,6 +11,11 @@ async function openCloud(page:Page){
   await page.getByRole('button',{name:'团队工作空间',exact:true}).click();
   return page.getByRole('dialog',{name:'团队工作空间',exact:true});
 }
+async function expectCloudSynced(page:Page){
+  const synced='已同步到工作空间';
+  await expect(page.locator('.workspace-status').getByText(synced,{exact:true})).toBeVisible();
+  await expect(page.locator('.editor-header').getByText(synced,{exact:true})).toBeVisible();
+}
 
 test('桌面端保持登录跨重启，过期后回填账号并恢复原团队空间，主动退出不自动恢复',async()=>{
   const directory=await mkdtemp(join(tmpdir(),'mydoc-desktop-cloud-'));
@@ -63,12 +68,14 @@ test('桌面端保持登录跨重启，过期后回填账号并恢复原团队�
     await page.getByRole('textbox',{name:'文档正文'}).fill('桌面 IP 连接后的同步正文');
     await page.getByLabel('添加本地附件').setInputFiles({name:'IP附件.txt',mimeType:'text/plain',buffer:Buffer.from('IP附件字节')});
     await expect(page.getByRole('button',{name:'下载 IP附件.txt'})).toBeVisible();
-    await expect(page.getByText('正在保存…',{exact:true})).toHaveCount(0);
+    await expectCloudSynced(page);
     await app.close();app=await launch();page=await app.firstWindow();
     await expect(page.getByRole('button',{name:'新建文件',exact:true}).first()).toBeVisible();
     await expect(page.getByLabel('文档标题',{exact:true})).toHaveValue('IP 同步文档');
     await expect(page.getByRole('textbox',{name:'文档正文'})).toContainText('桌面 IP 连接后的同步正文');
     await expect(page.getByRole('button',{name:'下载 IP附件.txt'})).toBeVisible();
+    // Restored content can render before the workspace and document finish syncing.
+    await expectCloudSynced(page);
     // Simulate expiry while the application is closed, then authenticate again in the UI.
     await app.close();app=undefined;
     cloud.database.db.prepare('UPDATE cloud_sessions SET expires=?').run(Date.now()-1000);
