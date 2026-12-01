@@ -14,7 +14,7 @@ it('办公资源目录支持 TXT、CSV/TSV 和 PPTX 元数据，并沿用空间�
  try{
   const registered=await call('/register','POST',{email:'office@example.com',name:'Office',password:'abcdefghijk'}),cookie=registered.headers.get('set-cookie')!.split(';')[0];
   const space=await (await call('/workspaces','POST',{name:'办公协作'},cookie)).json() as {id:string};const query='?workspace='+space.id;
-  expect(cloud.database.db.prepare('SELECT max(version) version FROM cloud_migrations').get()).toEqual({version:13});
+  expect(cloud.database.db.prepare('SELECT max(version) version FROM cloud_migrations').get()).toEqual({version:14});
   const created=await (await call('/office-resources'+query,'POST',{kind:'text',name:'说明.txt',mime:'text/plain',sourceFormat:'txt'},cookie)).json() as {id:string;kind:string;name:string};expect(created.kind).toBe('text');
   await call('/office-resources'+query,'POST',{kind:'spreadsheet',name:'数据.tsv',mime:'text/tab-separated-values',sourceFormat:'tsv'},cookie);
   await call('/office-resources'+query,'POST',{kind:'presentation',name:'汇报.pptx',mime:'application/vnd.openxmlformats-officedocument.presentationml.presentation',sourceFormat:'pptx'},cookie);

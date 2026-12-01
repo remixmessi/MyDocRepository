@@ -20,10 +20,9 @@ test('账户设置：改名、头像、邮箱验证、改密与登录设备注�
   await expect(other.getByRole('status').filter({hasText:'已同步到工作空间'}).first()).toBeVisible();
 
   await page.goto(root);
-  await page.getByLabel('工作区选项',{exact:true}).click();
-  await page.getByRole('button',{name:'团队工作空间',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'团队工作空间'});
-  await dialog.getByRole('button',{name:'账户设置'}).click();
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'设置'});
+  await dialog.getByRole('button',{name:'服务器账号'}).click();
   // 未配置邮件服务时如实说明口令的获取方式。
   await expect(dialog.getByText(/邮件服务未配置/)).toBeVisible();
   await expect(dialog.getByLabel('账户概览')).toContainText('未验证');
@@ -31,7 +30,7 @@ test('账户设置：改名、头像、邮箱验证、改密与登录设备注�
   await dialog.getByLabel('显示名称').fill('改过的名字');
   await dialog.getByRole('button',{name:'保存显示名称'}).click();
   await expect(dialog.getByText('显示名称已更新')).toBeVisible();
-  await expect(dialog.getByText('改过的名字 · '+email)).toBeVisible();
+  await expect(dialog.getByLabel('显示名称')).toHaveValue('改过的名字');
 
   await dialog.getByLabel(/上传头像/).setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:png});
   await expect(dialog.getByText('头像已更新')).toBeVisible();
@@ -74,26 +73,24 @@ test('账户设置：改名、头像、邮箱验证、改密与登录设备注�
   expect((await page.request.post(root+'/api/cloud/login',{data:{email,password:'account-password-1'}})).status()).toBe(401);
   expect((await page.request.post(root+'/api/cloud/login',{data:{email,password:'rotated-password-1'}})).ok()).toBe(true);
 
-  // 找回密码入口不暴露邮箱是否存在。
-  await page.goto(root+'/?reset-check=1');
+  // 退出服务器账号后，从团队工作空间登录表单进入找回密码流程。
+  await dialog.getByRole('button',{name:'退出服务器账号'}).click();
+  await expect.poll(async()=>(await (await page.request.get(root+'/api/cloud/session')).json()).user,{timeout:15000}).toBe(null);
+  await expect(dialog).toBeHidden();
   await page.getByLabel('工作区选项',{exact:true}).click();
   await page.getByRole('button',{name:'团队工作空间',exact:true}).click();
-  // 退出登录后独立服务显示登录页，找回密码入口就在这里。
-  await page.getByRole('dialog',{name:'团队工作空间'}).getByRole('button',{name:'退出登录'}).click();
-  await expect.poll(async()=>(await (await page.request.get(root+'/api/cloud/session')).json()).user,{timeout:15000}).toBe(null);
-  await page.goto(root);
-  await expect(page.getByRole('heading',{name:'MyDoc 工作空间'})).toBeVisible();
-  await page.getByRole('button',{name:'忘记密码'}).click();
+  const workspaceDialog=page.getByRole('dialog',{name:'团队工作空间'});
+  await workspaceDialog.getByRole('button',{name:'忘记密码'}).click();
   // 不存在的邮箱也返回相同提示，不暴露账户是否存在。
-  await page.getByLabel('账户邮箱').fill('definitely-missing-'+suffix+'@example.com');
-  await page.getByRole('button',{name:'获取重置口令'}).click();
-  await expect(page.getByText(/邮件服务未配置|重置口令已发送/)).toBeVisible();
-  await expect(page.getByLabel('重置口令')).toBeVisible();
+  await workspaceDialog.getByLabel('账户邮箱').fill('definitely-missing-'+suffix+'@example.com');
+  await workspaceDialog.getByRole('button',{name:'获取重置口令'}).click();
+  await expect(workspaceDialog.getByText(/邮件服务未配置|重置口令已发送/)).toBeVisible();
+  await expect(workspaceDialog.getByLabel('重置口令')).toBeVisible();
   // 无效口令被拒绝，不会放行。
-  await page.getByLabel('重置口令').fill('0'.repeat(48));
-  await page.getByLabel('新密码（至少 10 位）').fill('should-not-apply-1');
-  await page.getByRole('button',{name:'重置密码'}).click();
-  await expect(page.getByRole('alert')).toContainText('口令无效或已被使用');
+  await workspaceDialog.getByLabel('重置口令').fill('0'.repeat(48));
+  await workspaceDialog.getByLabel('新密码（至少 10 位）').fill('should-not-apply-1');
+  await workspaceDialog.getByRole('button',{name:'重置密码'}).click();
+  await expect(workspaceDialog.getByRole('alert')).toContainText('口令无效或已被使用');
   await page.screenshot({path:'artifacts/account-password-reset.png'});
  }finally{await first.close();await second.close();}
 });
