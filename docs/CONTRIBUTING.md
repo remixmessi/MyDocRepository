@@ -50,7 +50,13 @@ If a check was not run or failed for an unrelated reason, state that clearly in 
 - For changes to database schemas, storage, or backup formats, describe compatibility and upgrade impact, and consult the [database migration guide](数据库迁移.md) when validating affected scenarios.
 - When adding dependencies or third-party assets, explain their purpose and origin, and verify that their licenses permit use and distribution in this project.
 
-Create a short-lived branch from the project’s default branch and choose a name that describes the change, such as `fix/session-cookie`, `feat/import-preview`, or `docs/contributing`.
+### Branch and Pull Request Workflow
+
+1. External contributors must fork the project on the platform where they plan to open the PR, then clone their fork.
+2. Add the project repository as the `upstream` remote, sync its default branch, and create a short-lived branch from it. Use a name that describes the change, such as `fix/session-cookie`, `feat/import-preview`, or `docs/contributing`.
+3. Push your changes to your fork and open a PR from that branch to the upstream repository’s default branch.
+
+Maintainers with upstream write access may push short-lived branches directly to the upstream repository and merge them after PR review. All changes to the default branch go through a PR.
 
 Keep commit messages concise and descriptive, following the conventions already used in the repository. For example:
 
