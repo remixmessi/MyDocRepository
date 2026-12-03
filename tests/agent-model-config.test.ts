@@ -18,6 +18,7 @@ it('stores only a secret reference; the key never reaches SQLite or the public v
   expect(f.store.publicView()).toEqual({...settings,hasKey:true,keyAvailable:true});expect(JSON.stringify(f.store.publicView())).not.toContain('safe:');
   f.store.save({...settings,model:'m2',keepKey:true});expect(f.store.publicView()).toMatchObject({model:'m2',hasKey:true});expect(readdirSync(join(f.dir,'secrets'))).toHaveLength(1);
   expect(()=>f.store.save({...settings,endpoint:'https://other.example.com/v1/chat',keepKey:true})).toThrow('重新输入密钥');
+  expect(()=>f.store.save({...settings,endpoint:'https://models.example.com:8443/v1/chat',keepKey:true})).toThrow('重新输入密钥');
   f.store.save({...settings,apiKey:'second-key'});expect(readdirSync(join(f.dir,'secrets'))).toHaveLength(1);
   f.store.clear();expect(f.store.publicView()).toBeUndefined();expect(readdirSync(join(f.dir,'secrets'))).toHaveLength(0);
  }finally{f.close();}
@@ -30,10 +31,19 @@ it('refuses to save keys without OS encryption and reports an unavailable stored
   expect(f.store.publicView()).toMatchObject({hasKey:true,keyAvailable:false});expect(()=>f.store.provider()).toThrow('密钥不可用');
  }finally{f.close();}
 });
-it('validates endpoints: HTTPS or loopback HTTP, configured allow-list, no credentials or query',()=>{
+it('validates endpoints and resolves a base address only when making the request',async()=>{
  const f=fixture(true,['models.example.com']);try{
   for(const endpoint of ['http://10.0.0.5/v1/chat','https://user:pw@models.example.com/x','https://models.example.com/x?key=1','https://evil.example.com/v1/chat','file:///etc/passwd'])expect(()=>f.store.save({...settings,endpoint})).toThrow();
   f.store.save(settings);expect(f.store.load()?.endpoint).toBe(settings.endpoint);
+  expect(()=>f.store.save({...settings,apiType:'openai-responses'})).toThrow('接口路径与所选 API 类型不匹配');
+  f.store.save({...settings,endpoint:'https://models.example.com',apiType:'openai-responses'});
+  expect(f.store.load()?.endpoint).toBe('https://models.example.com');
+  let requestEndpoint='';
+  const model=f.store.provider(async url=>{requestEndpoint=String(url);return new Response('data: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n',{headers:{'Content-Type':'text/event-stream'}});})!;
+  await collect(model);
+  expect(requestEndpoint).toBe('https://models.example.com/v1/responses');
+  f.store.save({...settings,endpoint:'https://models.example.com/relay/custom',apiType:'openai-responses'});
+  expect(f.store.load()?.endpoint).toBe('https://models.example.com/relay/custom');
   expect(new EnvSecrets({K:'v'}).get('env:K')).toBe('v');expect(new EnvSecrets({K:'v'}).get('K')).toBeUndefined();expect(()=>new EnvSecrets().put()).toThrow();
  }finally{f.close();}
 });
@@ -59,7 +69,7 @@ it('retries only transient failures before the first event, then classifies erro
 it('preserves native API types, defaults legacy settings to chat, and rejects unknown API types',async()=>{
  const f=fixture();try{
   f.store.save(settings);expect(f.store.provider()).toBeDefined();
-  for(const apiType of ['openai-responses','anthropic-messages'] as const){f.store.save({...settings,apiType});expect(f.store.publicView()?.apiType).toBe(apiType);expect(f.store.provider()).toBeDefined();
+  for(const apiType of ['openai-responses','anthropic-messages'] as const){f.store.save({...settings,endpoint:'https://models.example.com/v1',apiType});expect(f.store.publicView()?.apiType).toBe(apiType);expect(f.store.provider()).toBeDefined();
    const end=apiType==='openai-responses'?[{type:'response.completed',response:{status:'completed',output:[]}}]:[{type:'message_start',message:{usage:{input_tokens:0,output_tokens:0}}},{type:'message_delta',delta:{stop_reason:'end_turn'},usage:{output_tokens:0}},{type:'message_stop'}];
    let body:Record<string,unknown>={};const provider=f.store.provider(async(_url,init)=>{body=JSON.parse(init!.body as string);return new Response(end.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}});})!;
    expect((await collect(provider)).at(-1)).toEqual({type:'done'});expect(body).toHaveProperty(apiType==='openai-responses'?'input':'messages');}

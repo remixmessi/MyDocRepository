@@ -24,6 +24,19 @@ it('runs in a real child process with host-only model/tools and persisted events
   expect(f.store.load('r')?.status).toBe('completed');expect(f.db.db.prepare('SELECT result FROM agent_tool_calls').get()).toMatchObject({result:expect.stringContaining('result')});await host.close();
  }finally{f.close();}
 });
+it('shows a sanitized provider error from the child worker in the transcript',async()=>{
+ const f=fixture();try{
+  const entry=join(f.dir,'worker.cjs');
+  await build({entryPoints:['packages/common/agent-host/src/worker-child.ts'],outfile:entry,bundle:true,platform:'node',format:'cjs'});
+  const host=new DurableAgentHost(f.store,new ChildAgentRuntime(entry));
+  host.enqueue('s','r','key','question');
+  await host.runNext('s',()=>({...config(),provider:{async *stream(){throw new Error('Model HTTP status 401');}}}));
+  expect(f.store.load('r')?.status).toBe('failed');
+  const rows=f.store.replay('s') as {payload:string}[];
+  expect(rows.map(row=>JSON.parse(row.payload).payload)).toContainEqual({type:'error',message:'模型认证失败，请检查密钥'});
+  await host.close();
+ }finally{f.close();}
+});
 it('fences a crashed child and preserves queued work across actual database reopen',async()=>{
  const f=fixture();try{
   const entry=join(f.dir,'crash.cjs');writeFileSync(entry,'process.exit(3)');const host=new DurableAgentHost(f.store,new ChildAgentRuntime(entry));host.enqueue('s','r','k','one');host.enqueue('s','r2','k2','two');await expect(host.runNext('s',config)).rejects.toThrow('exited');expect(f.store.load('r')?.status).toBe('interrupted');

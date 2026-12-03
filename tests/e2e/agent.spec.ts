@@ -6,7 +6,7 @@ test('Agent floating window: history, drag, settings page and responsive layout'
   if(url.pathname.endsWith('/status'))return json({enabled:true,userConfig:true,managed:false,secureStorage:true,disclosure:'提问会发送到你配置的模型地址。'});
   if(url.pathname.endsWith('/sessions'))return json([{id:'s',title:'资料讨论'}]);
   if(url.pathname.endsWith('/subscribe')){
-   const rows=[{runId:'r',payload:{type:'message',message:{role:'user',text:'如何整理资料？'}}},{runId:'r',payload:{type:'message',message:{role:'assistant',text:'先按主题建立目录，再补充来源。'}}},{runId:'r',payload:{type:'status',status:'completed'}}];
+   const rows=[{runId:'r',payload:{type:'message',message:{role:'user',text:'如何整理资料？'}}},{runId:'r',payload:{type:'message',message:{role:'assistant',text:'## 整理建议\n\n先按主题建立目录，再补充来源。\n\n- **记录来源**\n- 检查重复资料'}}},{runId:'r',payload:{type:'status',status:'completed'}},{runId:'legacy',payload:{type:'message',message:{role:'assistant',text:'我先查看一下。 <seed:tool_call>raw function markup</seed:tool_call>'}}},{runId:'legacy',payload:{type:'status',status:'completed'}}];
    return route.fulfill({contentType:'text/event-stream',body:rows.map((event,i)=>'id: '+(i+1)+'\ndata: '+JSON.stringify({cursor:i+1,payload:JSON.stringify(event)})+'\n\n').join('')});
   }
   if(url.pathname.endsWith('/runs')&&route.request().method()==='GET')return json({status:'cancelled'});
@@ -16,6 +16,12 @@ test('Agent floating window: history, drag, settings page and responsive layout'
  await page.goto('/');const originalWidth=await page.locator('main').evaluate(el=>el.getBoundingClientRect().width);await page.getByRole('button',{name:'Agent 助手',exact:true}).click();
  const panel=page.getByRole('complementary',{name:'MyDoc Agent'});await expect(panel).toBeVisible();
  await panel.getByLabel('Agent 会话').selectOption('s');await expect(panel.getByText('先按主题建立目录，再补充来源。')).toBeVisible();
+ await expect(panel.getByRole('heading',{name:'整理建议'})).toBeVisible();
+ await expect(panel.locator('li strong')).toHaveText('记录来源');
+ await expect(panel.getByText('raw function markup')).toHaveCount(0);
+ await expect(panel.getByText('Agent · 失败')).toBeVisible();
+ await panel.getByLabel('对话记录').evaluate(el=>{el.scrollTop=0;});
+ await panel.screenshot({path:'artifacts/agent-markdown-reply.png'});
  await page.waitForTimeout(2200);await expect(panel.getByText('先按主题建立目录，再补充来源。')).toHaveCount(1);
  await panel.getByLabel('发送给 Agent').fill('继续解释');await panel.getByRole('button',{name:'发送问题'}).click();await expect(panel.getByLabel('发送给 Agent')).toHaveValue('');expect(sent).toBe('继续解释');await panel.getByRole('button',{name:'停止',exact:true}).click();await expect(panel.getByRole('button',{name:'发送问题'})).toBeVisible();
  expect(await page.locator('main').evaluate(el=>el.getBoundingClientRect().width)).toBe(originalWidth);
@@ -58,8 +64,13 @@ test('Web local account config works without a team login and survives reload',a
   expect((await anonymous.request.get(root+'/api/local-agent/sessions')).status()).toBe(401);
   expect((await anonymous.request.get(root+'/api/local-agent/events?session='+id)).status()).toBe(401);
  }finally{await anonymous.close();}
- await dialog.getByRole('button',{name:'Agent',exact:true}).click();await expect(dialog.getByLabel('接口地址')).toBeVisible();await expect(dialog.getByLabel('API 类型')).toHaveValue('openai-chat-completions');await dialog.getByLabel('API 类型').selectOption('anthropic-messages');await expect(dialog.getByLabel('接口地址')).toHaveAttribute('placeholder','https://…/v1/messages');await dialog.getByLabel('API 类型').selectOption('openai-responses');await expect(dialog.getByLabel('接口地址')).toHaveAttribute('placeholder','https://…/v1/responses');await dialog.getByLabel('接口地址').fill('https://example.com/v1/responses');await dialog.getByLabel('模型名称',{exact:true}).fill('local-only-model');await dialog.getByRole('button',{name:'保存模型连接'}).click();await expect(dialog.getByText('模型连接已保存')).toBeVisible();
- await page.reload();await page.getByRole('button',{name:'设置',exact:true}).click();dialog=page.getByRole('dialog',{name:'设置',exact:true});await dialog.getByRole('button',{name:'Agent',exact:true}).click();await expect(dialog.getByLabel('模型名称',{exact:true})).toHaveValue('local-only-model');await expect(dialog.getByLabel('API 类型')).toHaveValue('openai-responses');await expect(dialog.getByLabel('接口地址')).toHaveValue('https://example.com/v1/responses');await page.screenshot({path:'artifacts/agent-api-types.png',fullPage:true});
+ await dialog.getByRole('button',{name:'Agent',exact:true}).click();await expect(dialog.getByLabel('接口地址')).toBeVisible();await expect(dialog.getByLabel('API 类型')).toHaveValue('openai-chat-completions');await dialog.getByLabel('API 类型').selectOption('anthropic-messages');await expect(dialog.getByLabel('接口地址')).toHaveAttribute('placeholder','https://…/v1/messages');await dialog.getByLabel('API 类型').selectOption('openai-responses');await expect(dialog.getByLabel('接口地址')).toHaveAttribute('placeholder','https://…/v1/responses');await dialog.getByLabel('模型名称',{exact:true}).fill('local-only-model');
+ await dialog.getByLabel('接口地址').fill('https://example.com/v1/chat/completions');
+ await expect(dialog.getByText('接口路径与所选 API 类型不匹配，请调整协议或地址')).toBeVisible();
+ await expect(dialog.getByRole('button',{name:'保存模型连接'})).toBeDisabled();
+ await dialog.getByLabel('接口地址').fill('https://example.com/v1');
+ await expect(dialog.getByText('实际请求地址 ·', {exact:false})).toHaveCount(0);await dialog.getByRole('button',{name:'保存模型连接'}).click();await expect(dialog.getByText('模型连接已保存')).toBeVisible();
+ await page.reload();await page.getByRole('button',{name:'设置',exact:true}).click();dialog=page.getByRole('dialog',{name:'设置',exact:true});await dialog.getByRole('button',{name:'Agent',exact:true}).click();await expect(dialog.getByLabel('模型名称',{exact:true})).toHaveValue('local-only-model');await expect(dialog.getByLabel('API 类型')).toHaveValue('openai-responses');await expect(dialog.getByLabel('接口地址')).toHaveValue('https://example.com/v1');await page.screenshot({path:'artifacts/agent-api-types.png',fullPage:true});
  await dialog.getByRole('button',{name:'添加服务连接'}).click();await dialog.getByLabel('连接名称',{exact:true}).fill('备用服务');await dialog.getByLabel('接口地址').fill('https://backup.example.com/v1/chat/completions');await dialog.getByLabel('模型名称',{exact:true}).fill('backup-model');await dialog.getByLabel('其他模型',{exact:true}).fill('extra-model');await dialog.getByRole('button',{name:'保存模型连接'}).click();await expect(dialog.getByText('模型连接已保存')).toBeVisible();await expect(dialog.getByRole('button',{name:'编辑 备用服务',exact:true})).toBeVisible();
  const option=dialog.getByLabel('默认模型',{exact:true}).locator('option').filter({hasText:'备用服务 / extra-model'});await dialog.getByLabel('默认模型',{exact:true}).selectOption((await option.getAttribute('value'))!);await dialog.getByRole('button',{name:'保存默认模型'}).click();await expect(dialog.getByText('默认模型已更新')).toBeVisible();
  await page.reload();await page.getByRole('button',{name:'设置',exact:true}).click();dialog=page.getByRole('dialog',{name:'设置',exact:true});await dialog.getByRole('button',{name:'Agent',exact:true}).click();await expect(dialog.getByLabel('默认模型',{exact:true}).locator('option:checked')).toContainText('备用服务 / extra-model');await expect(dialog.getByRole('button',{name:'删除 备用服务',exact:true})).toBeDisabled();

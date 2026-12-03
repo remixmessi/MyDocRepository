@@ -5,10 +5,38 @@ import {SQLiteAgentStore} from '../../../../../common/agent-host/src/sqlite-stor
 import {DurableAgentHost} from '../../../../../common/agent-host/src/durable-host';
 import {ChildAgentRuntime} from '../../../../../common/agent-host/src/child-runtime';
 import {createModelProvider} from '../../../../../common/agent-host/src/model-provider';
-import type {ModelApiType} from '@mydoc/agent-contracts';
-import {EnvSecrets,ModelConfigStore,ResilientModel,MODEL_DISCLOSURE,classifyModelError} from '../../../../../common/agent-host/src/model-config';
+import {SEED_TOOL_MARKER,UNAVAILABLE_WORKSPACE_TOOLS,type ModelApiType,type ModelGateway} from '@mydoc/agent-contracts';
+import {EnvSecrets,ModelConfigStore,ModelEndpointError,ModelError,ResilientModel,MODEL_DISCLOSURE,classifyModelError} from '../../../../../common/agent-host/src/model-config';
 import type {SecretPort} from '../../../../../common/agent-host/src/model-config';
-import type {ModelGateway} from '../../../../../common/agent-contracts/src/index';
+
+function promptOnlyProvider(provider:ModelGateway,check:()=>void):ModelGateway{
+ return {capabilities:provider.capabilities,async *stream(messages,tools,signal){
+  const instructions={role:'system',text:'Answer using only the information supplied in the conversation. You have no tools or workspace access. If the user asks you to inspect unavailable documents or files, explain the limitation in their language and ask them to provide the relevant content. Do not invent results or output tool-call markup.'} as const;
+  let pending='';
+  check();
+  for await(const event of provider.stream([instructions,...messages],tools,signal)){
+   check();
+   if(event.type==='tool')throw new ModelError('unsupported_tool',UNAVAILABLE_WORKSPACE_TOOLS);
+   if(event.type!=='text'){
+    if(event.type==='done'&&pending)yield {type:'text',text:pending};
+    yield event;continue;
+   }
+   const text=pending+event.text;
+   const marker=text.indexOf(SEED_TOOL_MARKER);
+   if(marker!==-1){
+    const before=text.slice(0,marker).trimEnd();
+    if(before)yield {type:'text',text:before};
+    throw new ModelError('unsupported_tool',UNAVAILABLE_WORKSPACE_TOOLS);
+   }
+   // Keep a possible opening marker until the next chunk disambiguates it.
+   let length=Math.min(text.length,SEED_TOOL_MARKER.length-1);
+   while(length&&!text.endsWith(SEED_TOOL_MARKER.slice(0,length)))length--;
+   const visible=text.slice(0,text.length-length);
+   pending=text.slice(text.length-length);
+   if(visible)yield {type:'text',text:visible};
+  }
+ }};
+}
 export interface AgentPrincipal {scope:string;id:string}
 /** userConfig: single-user desktop may save its own model; shared servers use administrator env only. */
 export interface AgentServiceOptions {secrets?:SecretPort;userConfig?:boolean;transport?:typeof fetch;configFor?:(principal:AgentPrincipal)=>ModelConfigStore;loginMessage?:string;secretStorageLabel?:string;disclosure?:string;allowRequest?:(req:IncomingMessage)=>boolean}
@@ -76,13 +104,13 @@ export class AgentService {
     else if(input.action==='deleteConnection')config.deleteConnection(input.id);
     else if(input.action!==undefined)throw new Error('Unknown configuration action');
     else if(input.clear===true)config.clear();else config.save(input);
-    json({model:config.publicView()??null});return;
+    json({model:config.publicView()??null,models:config.publicConnections()});return;
    }
    if(route==='/sessions/delete'){if(typeof input.id!=='string')throw new Error('Invalid session');try{store.deleteSession(input.id);}catch(error){if(error instanceof Error&&error.message==='Session still running'){json({error:'会话仍在运行，请先停止'},409);return;}throw error;}json({deleted:true});return;}
    if(route==='/cancel'){if(!store.load(input.id))throw new Error('Run unavailable');json({cancelled:host.cancel(input.id)});return;}
    if(route==='/runs'){
     let provider:ModelGateway|undefined;
-    try{provider=this.envProvider??config?.provider(this.transport);}catch(error){json({error:classifyModelError(error).message,code:classifyModelError(error).code},503);return;}
+    try{provider=this.envProvider??config?.provider(this.transport);}catch(error){if(error instanceof ModelEndpointError){json({error:error.message},503);return;}const failure=classifyModelError(error);json({error:failure.message,code:failure.code},503);return;}
     if(!provider){json({error:config?'请先配置模型':'管理员尚未配置模型'},503);return;}
     const session=input.session;if(typeof session!=='string')throw new Error('Invalid session');
     const pending=this.database.db.prepare("SELECT count(*) n FROM agent_runs WHERE scope=? AND status='queued'").get(principal.scope) as {n:number};if(pending.n>=100)throw new Error('Queue limit reached');
@@ -91,13 +119,13 @@ export class AgentService {
     if(!this.jobs.has(jobKey)){
      let activeRun:string|undefined;
      const monitor=setInterval(()=>{try{check();}catch{if(activeRun)host.cancel(activeRun);}},1000);monitor.unref();
-     const job=(async()=>{while(!this.closing){check();const executed=await host.runNext(session,lease=>{activeRun=lease.runId;return {provider:{async *stream(messages,tools,signal){check();for await(const event of provider.stream(messages,tools,signal)){check();yield event;}}},tools:[],gateway:{async execute(){throw new Error('Tools disabled');}},clock:{now:()=>Date.now()},limits:{timeoutMs:120000},context:{inputBudget:24000}};});activeRun=undefined;if(!executed)break;}})().catch(()=>{/* Durable host journals failures; queued work awaits an authenticated retry. */}).finally(()=>{clearInterval(monitor);this.jobs.delete(jobKey);});
+     const job=(async()=>{while(!this.closing){check();const executed=await host.runNext(session,lease=>{activeRun=lease.runId;return {provider:promptOnlyProvider(provider,check),tools:[],gateway:{async execute(){throw new Error('Tools disabled');}},clock:{now:()=>Date.now()},limits:{timeoutMs:120000},context:{inputBudget:24000}};});activeRun=undefined;if(!executed)break;}})().catch(()=>{/* Durable host journals failures; queued work awaits an authenticated retry. */}).finally(()=>{clearInterval(monitor);this.jobs.delete(jobKey);});
      this.jobs.set(jobKey,job);
     }
     json(run,202);return;
    }
    json({error:'接口不存在'},404);
-  }catch{if(!res.headersSent)json({error:'Agent 请求失败，请检查会话、参数或运行状态'},400);}
+  }catch(error){if(!res.headersSent)json({error:error instanceof ModelEndpointError?error.message:'Agent 请求失败，请检查会话、参数或运行状态'},400);}
  };
  async close(){this.closing=true;for(const res of this.subscriptions)res.end();this.subscriptions.clear();await Promise.all([...this.hosts.values()].map(item=>item.host.close()));await Promise.all(this.jobs.values());}
 }

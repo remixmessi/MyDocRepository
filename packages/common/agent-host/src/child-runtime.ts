@@ -2,6 +2,7 @@ import {MemoryResultPages} from '@mydoc/agent-core';
 import {validateEvent,TERMINAL_STATUSES,DEFAULT_RUN_LIMITS} from '@mydoc/agent-contracts';
 import type {Message,TerminalStatus,TokenUsage} from '@mydoc/agent-contracts';
 import {fork} from 'node:child_process';
+import {classifyModelError} from './model-config';
 import type {RunOptions,RunResult} from '@mydoc/agent-core';
 import type {ProviderEvent} from '@mydoc/agent-contracts';
 import type {RuntimePort} from './durable-host';
@@ -47,7 +48,14 @@ export class ChildAgentRuntime implements RuntimePort {
       else throw new Error('Unknown worker method');
      }
      if(!closed&&child.connected)child.send({type:'reply',id:raw.id,value});
-    }catch{if(!closed&&child.connected)child.send({type:'reply',id:raw.id,error:'Host operation failed'});}
+    }catch(error){
+     if(!closed&&child.connected){
+      const message=raw.method==='modelStart'||raw.method==='modelNext'
+       ?classifyModelError(error,options.signal).message
+       :'Host operation failed';
+      child.send({type:'reply',id:raw.id,error:message});
+     }
+    }
    });
    options.signal?.addEventListener('abort',cancel,{once:true});
    child.send({type:'start',prepare:!!options.gateway.prepare,sources:!!options.sourceContext,interaction:!!options.interaction,compact:!!options.context?.compact,options:{sessionId:options.sessionId,runId:options.runId,prompt:options.prompt,tools:options.tools,limits:options.limits,context:options.context?{...options.context,compact:undefined,estimate:undefined}:undefined}});

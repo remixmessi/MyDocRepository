@@ -968,6 +968,7 @@ __metadata:
     dompurify: "npm:^3.4.16"
     fflate: "npm:^0.8.3"
     lucide-react: "npm:^0.468.0"
+    markdown-it: "npm:^15.0.2"
     minisearch: "npm:^7.2.0"
     prosemirror-model: "npm:^1.25.0"
     react: "npm:^18.3.1"
