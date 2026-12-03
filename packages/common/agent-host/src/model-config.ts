@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import type {Message,ModelGateway,ProviderEvent,ToolSpec} from '@mydoc/agent-contracts';
 import type {SQLiteProjectDatabase} from '../../nbstore/server/database';
 import {createModelProvider} from './model-provider';
-import type {ModelApiType} from '@mydoc/agent-contracts';
+import {resolveModelEndpoint,type ModelApiType} from '@mydoc/agent-contracts';
 /** Secrets never enter SQLite, backups, renderer responses, logs or the worker; only a reference does. */
 export interface SecretPort {readonly available:boolean;get(ref:string):string|undefined;put(value:string):string;delete(ref:string):void}
 /** Server deployments: references name environment variables an administrator provisioned. */
@@ -38,6 +38,12 @@ export interface ModelConnections {version:1;connections:ModelConnection[];defau
 const COLLECTION='agent.connections';
 const KEY='agent.model',SCOPE='agent-config';
 function host(endpoint:string){return new URL(endpoint).hostname.toLowerCase();}
+function sameOrigin(left:string,right:string){return new URL(left).origin===new URL(right).origin;}
+export class ModelEndpointError extends Error {}
+function resolveEndpoint(endpoint:string,apiType?:ModelApiType){
+ try{return resolveModelEndpoint(endpoint,apiType);}
+ catch(error){throw new ModelEndpointError((error as Error).message);}
+}
 export function validateSettings(value:unknown,allowedHosts?:readonly string[]):asserts value is ModelSettings {
  const s=value as ModelSettings;if(!s||typeof s!=='object')throw new Error('Invalid model settings');
  if(typeof s.endpoint!=='string'||s.endpoint.length>2000||typeof s.model!=='string'||typeof s.supportsTools!=='boolean'||typeof s.includeUsage!=='boolean')throw new Error('Invalid model settings');
@@ -81,9 +87,13 @@ export class ModelConfigStore {
   if(typeof input.name!=='string'||!input.name.trim()||input.name.length>100||typeof input.enabled!=='boolean'||!Array.isArray(input.models)||!input.models.length||input.models.length>100||input.models.some(m=>typeof m!=='string'||!m.trim()||m.length>200)||new Set(input.models).size!==input.models.length||!input.models.includes(input.model))throw new Error('连接名称或模型列表无效');
   if(!old&&value.connections.length>=30)throw new Error('连接数量已达上限');
   const {id,name,models,enabled,apiKey,keepKey,...settings}=input;
+  if(typeof settings.endpoint==='string'&&settings.endpoint.length<=2000){
+   settings.endpoint=settings.endpoint.trim();
+   resolveEndpoint(settings.endpoint,settings.apiType);
+  }
   validateSettings(settings,this.allowedHosts);
   if(apiKey!==undefined&&(typeof apiKey!=='string'||apiKey.length>4096||/\s/.test(apiKey)))throw new Error('Invalid API key');
-  if(keepKey&&old?.secretRef&&host(old.endpoint)!==host(settings.endpoint))throw new Error('更换模型地址时需要重新输入密钥');
+  if(keepKey&&old?.secretRef&&!sameOrigin(old.endpoint,settings.endpoint))throw new ModelEndpointError('更换模型服务来源时需要重新输入密钥');
   if(value.defaultModel&&value.defaultModel.connectionId===id&&(!enabled||!models.includes(value.defaultModel.model)))throw new Error('请先选择其他默认模型');
   const secretRef=apiKey?this.secrets.put(apiKey):keepKey?old?.secretRef:undefined;
   const connection:ModelConnection={...settings,id:old?.id??randomUUID(),name:name.trim(),models:[...models],enabled,...(secretRef?{secretRef}:{})};
@@ -100,10 +110,14 @@ export class ModelConfigStore {
   if(this.database.db.prepare('SELECT 1 FROM preferences WHERE scope=? AND key=?').get(this.scope,COLLECTION)){const value=this.connections(),old=value.connections.find(item=>item.id===value.defaultModel?.connectionId);if(!old)throw new Error('请通过连接管理添加模型');const {secretRef,...publicOld}=old;this.saveConnection({...publicOld,...input,models:[...new Set([...old.models,input.model])]});this.setDefault(old.id,input.model);return;}
   if(Object.hasOwn(input,'secretRef'))throw new Error('密钥引用只能由宿主生成');
   const {apiKey,keepKey,...settings}=input,old=this.load();
+  if(typeof settings.endpoint==='string'&&settings.endpoint.length<=2000){
+   settings.endpoint=settings.endpoint.trim();
+   resolveEndpoint(settings.endpoint,settings.apiType);
+  }
   if(apiKey!==undefined&&(typeof apiKey!=='string'||apiKey.length>4096||/\s/.test(apiKey)))throw new Error('Invalid API key');
   validateSettings(settings,this.allowedHosts);
-  // A kept key is bound to its original host; changing the endpoint never forwards it elsewhere.
-  if(keepKey&&old?.secretRef&&host(old.endpoint)!==host(settings.endpoint))throw new Error('更换模型地址时需要重新输入密钥');
+  // A stored key can be reused only on the same origin.
+  if(keepKey&&old?.secretRef&&!sameOrigin(old.endpoint,settings.endpoint))throw new ModelEndpointError('更换模型服务来源时需要重新输入密钥');
   const secretRef=apiKey?this.secrets.put(apiKey):keepKey?old?.secretRef:undefined;
   this.database.preference(this.scope,KEY,JSON.stringify({...settings,...(secretRef?{secretRef}:{})}));
   if(old?.secretRef&&old.secretRef!==secretRef)this.secrets.delete(old.secretRef);
@@ -112,21 +126,24 @@ export class ModelConfigStore {
  provider(transport?:typeof fetch):ModelGateway|undefined{
   const s=this.load();if(!s)return undefined;
   const apiKey=s.secretRef?this.secrets.get(s.secretRef):undefined;if(s.secretRef&&apiKey===undefined)throw new ModelError('auth','模型密钥不可用，请重新配置');
-  return new ResilientModel(createModelProvider({...s,apiKey},transport));
+  return new ResilientModel(createModelProvider({...s,endpoint:resolveEndpoint(s.endpoint,s.apiType),apiKey},transport));
  }
 }
-export type ModelErrorCode='auth'|'rate_limited'|'unavailable'|'network'|'timeout'|'invalid_response'|'cancelled';
+export type ModelErrorCode='auth'|'rate_limited'|'unavailable'|'network'|'timeout'|'invalid_response'|'cancelled'|'unsupported_tool';
 export class ModelError extends Error {constructor(readonly code:ModelErrorCode,message:string,readonly retryable=false){super(message);}}
 export function classifyModelError(error:unknown,signal?:AbortSignal):ModelError{
  if(error instanceof ModelError)return error;
  if(signal?.aborted)return new ModelError('cancelled','模型请求已取消');
- const message=error instanceof Error?error.message:'';const status=/Model HTTP status (\d+)/.exec(message)?.[1];
+ const message=error instanceof Error?error.message:'';const status=/^Model HTTP status (\d{3})$/.exec(message)?.[1];
  if(status){const code=Number(status);
   if(code===401||code===403)return new ModelError('auth','模型认证失败，请检查密钥');
+  if(code===402)return new ModelError('invalid_response','模型服务拒绝请求（HTTP 402），请检查账户余额或配额');
+  if(code===404||code===405)return new ModelError('invalid_response','模型接口或模型不可用（HTTP '+code+'），请核对 API 类型、接口地址和模型名称');
   if(code===429)return new ModelError('rate_limited','模型服务限流，请稍后重试',true);
   if(code>=500)return new ModelError('unavailable','模型服务暂不可用',true);
   return new ModelError('invalid_response','模型拒绝了请求（HTTP '+code+'）');
  }
+ if(message==='Expected model event stream')return new ModelError('invalid_response','模型接口未返回流式响应，请核对 API 类型和接口地址');
  if(error instanceof TypeError||/fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket/i.test(message))return new ModelError('network','无法连接模型服务',true);
  return new ModelError('invalid_response','模型响应无效');
 }

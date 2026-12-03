@@ -1,5 +1,33 @@
 export const MODEL_API_TYPES = ['openai-chat-completions','openai-responses','anthropic-messages'] as const;
 export type ModelApiType = (typeof MODEL_API_TYPES)[number];
+export const MODEL_API_OPERATIONS: Record<ModelApiType,string> = {
+ 'openai-chat-completions': '/chat/completions',
+ 'openai-responses': '/responses',
+ 'anthropic-messages': '/messages',
+};
+export function resolveModelEndpoint(input:string,apiType:ModelApiType='openai-chat-completions'):string {
+ const operation=MODEL_API_OPERATIONS[apiType];
+ if(!MODEL_API_TYPES.includes(apiType))throw new Error('Invalid model API type');
+ const endpoint=input.trim();
+ let url:URL;
+ try{url=new URL(endpoint);}catch{throw new Error('请输入有效的模型接口地址（包含 https:// 或 http://）');}
+ if(!['https:','http:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||/[?#]/.test(endpoint)){
+  throw new Error('模型接口地址须使用 HTTP 或 HTTPS，且不能包含账号、查询参数或片段');
+ }
+ if(url.protocol==='http:'&&!['localhost','127.0.0.1','[::1]'].includes(url.hostname)){
+  throw new Error('模型接口地址必须使用 HTTPS，本机服务可使用回环 HTTP 地址');
+ }
+ const path=url.pathname.replace(/\/+$/,'');
+ const matched=Object.values(MODEL_API_OPERATIONS).find(suffix=>path.endsWith(suffix));
+ if(matched&&matched!==operation)throw new Error('接口路径与所选 API 类型不匹配，请调整协议或地址');
+ if(!path||/\/v\d+$/.test(path)){
+  url.pathname=(path||'/v1')+operation;
+  return url.href;
+ }
+ return endpoint;
+}
+export const SEED_TOOL_MARKER='<seed:tool_call>';
+export const UNAVAILABLE_WORKSPACE_TOOLS='模型尝试调用工具。当前问答无法读取工作区文档，请粘贴需要分析的内容后重试。';
 export * from './lifecycle';
 import type {TokenUsage} from './lifecycle';
 /** Portable contracts: no platform, storage or UI dependencies. */

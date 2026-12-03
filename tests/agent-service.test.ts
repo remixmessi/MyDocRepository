@@ -8,7 +8,16 @@ import {CloudServer} from '../packages/frontend/apps/web/server/cloud';
 import {AgentService} from '../packages/frontend/apps/web/server/agent/service';
 it('production service uses real cookie identity, fences requests and executes a prompt in a child',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'mydoc-agent-api-'));const cloud=new CloudServer(join(dir,'db.sqlite'));
- const model=createServer(async(req,res)=>{for await(const _ of req){}res.writeHead(200,{'Content-Type':'text/event-stream'});res.end('data: '+JSON.stringify({choices:[{index:0,delta:{content:'模型答复'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');});
+ const model=createServer(async(req,res)=>{
+  let input='';for await(const chunk of req)input+=String(chunk);
+  const {messages}=JSON.parse(input);
+  const chunks=messages.at(-1).content==='查看文件'?['我先检查。 <seed:','tool_call>raw tool markup']:['模型答复'];
+  res.writeHead(200,{'Content-Type':'text/event-stream'});
+  for(const [i,content] of chunks.entries()){
+   res.write('data: '+JSON.stringify({choices:[{index:0,delta:{content},finish_reason:i===chunks.length-1?'stop':null}]})+'\n\n');
+  }
+  res.end('data: [DONE]\n\n');
+ });
  await new Promise<void>(resolve=>model.listen(0,'127.0.0.1',resolve));
  const worker=join(dir,'worker.cjs');await build({entryPoints:['packages/common/agent-host/src/worker-child.ts'],outfile:worker,bundle:true,platform:'node',format:'cjs'});
  const agents=new AgentService(cloud.database,worker,req=>{const account=cloud.account(req);return account?{id:account.id,scope:'user:'+account.id}:undefined;},{MYDOC_AGENT_ENDPOINT:'http://127.0.0.1:'+(model.address() as {port:number}).port+'/chat',MYDOC_AGENT_MODEL:'test'});
@@ -28,6 +37,14 @@ it('production service uses real cookie identity, fences requests and executes a
   expect(state.status).toBe('completed');expect((await call('/runs?id='+run.runId,'GET',undefined,b)).status).toBe(404);
   const events=await (await call('/events?session='+id)).json();expect(events.some((event:{payload:string})=>event.payload.includes('模型答复'))).toBe(true);
   const retry=await (await call('/runs','POST',{session:id,requestKey:'k',prompt:'你好'})).json();expect(retry.runId).toBe(run.runId);
+  const malformed=await (await call('/runs','POST',{session:id,requestKey:'bad',prompt:'查看文件'})).json();
+  let failed=malformed;
+  for(let i=0;i<100&&failed.status!=='failed';i++){await new Promise(resolve=>setTimeout(resolve,10));failed=await (await call('/runs?id='+malformed.runId)).json();}
+  expect(failed.status).toBe('failed');
+  const transcript=JSON.stringify(await (await call('/events?session='+id)).json());
+  expect(transcript).toContain('当前问答无法读取工作区文档');
+  expect(transcript).not.toContain('raw tool markup');
+  expect(transcript).not.toContain('<seed:');
   const stream=await call('/subscribe?session='+id);expect(stream.headers.get('content-type')).toContain('text/event-stream');const reader=stream.body!.getReader();let received='';while(!received.includes('data: ')){const part=await reader.read();received+=new TextDecoder().decode(part.value);}expect(received).toContain('id: ');await reader.cancel();
   await fetch(root+'/logout',{method:'POST',headers:{Cookie:a.cookie}});expect((await call('/sessions')).status).toBe(401);
  }finally{await agents.close();await new Promise<void>(resolve=>server.close(()=>resolve()));await new Promise<void>(resolve=>model.close(()=>resolve()));cloud.close();rmSync(dir,{recursive:true,force:true});}
