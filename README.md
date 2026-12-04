@@ -138,6 +138,16 @@ corepack yarn desktop:dist:win
 
 产物位于 `release/desktop/`。本地开发包、正式签名构建与发布配置分别见[桌面打包](docs/桌面打包.md)和[桌面发布](docs/桌面发布.md)。
 
+#### macOS 打开未签名应用
+
+将 MyDoc 拖入“应用程序”后，如果 macOS 阻止打开，可先到“系统设置 → 隐私与安全性”中选择“仍要打开”。也可在确认安装包来源可信后，在终端执行：
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/MyDoc.app"
+```
+
+执行后重新打开 MyDoc；如果应用安装在其他位置，请替换命令中的路径。此命令仅移除下载隔离标记，不会为应用签名或进行 Apple 公证。
+
 ### 存储与备份
 
 | 运行方式 | 默认数据位置 |
